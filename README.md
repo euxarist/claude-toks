@@ -27,6 +27,16 @@ claude plugin install toks --marketplace euxarist/claude-toks
 It needs a Claude Code build with mods (written against 2.1.351) and works on every platform
 Claude Code runs on.
 
+A mod is loaded when a session starts. Sessions that were already open when you installed it may
+need a restart before the speed shows. To update or remove it later, from a shell:
+
+```sh
+claude plugin update toks
+claude plugin uninstall toks
+```
+
+An update also needs a restart of open sessions to apply.
+
 ## How the number is made
 
 - The API reports a reply's token count only when the reply ends. While it streams, the mod counts
@@ -42,6 +52,21 @@ Claude Code runs on.
 - Thinking that the API does not stream as text adds no characters, so the last known speed stays
   on the line until text arrives.
 - Only the main conversation is measured. Subagent replies pass through untouched.
+- A new turn clears the number: the last turn's speed says nothing about the request the new one
+  is waiting on.
+
+## What it cannot break
+
+The mod sits in the path of every reply, so it is written to stay out of the way:
+
+- Every piece of a reply is passed on untouched. The measuring runs in its own guarded block, so
+  an error in it skips one sample and never interrupts the reply.
+- Only a whole number from 1 to 100,000 is ever shown. A missing or impossible token count, a
+  clock that went wrong, or a stored value of the wrong kind leaves the spinner line as Claude
+  Code drew it.
+- If the mod's stored speed cannot be read or written, the reply still streams and the spinner
+  line is left alone.
+- It asks Claude Code for nothing but its own stored speed: no files, no network, no processes.
 
 Nothing leaves your machine and no extra API tokens are used: the mod only watches the stream
 Claude Code already receives.
