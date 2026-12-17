@@ -91,7 +91,7 @@ async function wait(ms: number): Promise<void> {
   while (performance.now() < until) await Promise.resolve()
 }
 
-test('the speed is the reply\'s tokens over the whole request, the wait for the first piece included', async ($, on) => {
+test('a reply with hidden tokens is timed over the whole request, the wait for the first piece included', async ($, on) => {
   // 120 tokens: silent for 600 ms (thinking the API does not stream), then 400 ms of text.
   on('turn.step', async function* () {
     await wait(600)
@@ -121,7 +121,6 @@ test('the speed is the reply\'s tokens over the whole request, the wait for the 
 })
 
 test('a reply with hidden tokens does not skew the live estimate of the next one', async ($, on) => {
-  const long = 'x'.repeat(400)
   let step = 0
   on('turn.step', async function* () {
     step += 1
@@ -132,9 +131,11 @@ test('a reply with hidden tokens does not skew the live estimate of the next one
 
       return RESULT
     }
+    await wait(400)
+    // 400 characters over 600 ms of streaming: about 167 tok/s at 4 characters per token.
+    yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
     await wait(600)
-    // 400 characters 600 ms into the request: about 167 tok/s at 4 characters per token.
-    yield { kind: 'text', index: 0, text: long }
+    yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
     yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 100 } }
 
     return RESULT
@@ -163,14 +164,46 @@ test('a reply with hidden tokens does not skew the live estimate of the next one
   }
 })
 
+test('a reply that streams is timed from its first piece, not the wait before it', async ($, on) => {
+  on('turn.step', async function* () {
+    await wait(600)
+    yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
+    await wait(600)
+    yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 100 } }
+
+    return RESULT
+  })
+  const written: number[] = []
+  on('state.get', () => ({ value: { value: null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push(e.value as number)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  for await (const _chunk of $.turn.step(STEP)) {
+    // drain
+  }
+  await wait(20)
+
+  // 100 tokens over 600 ms of streaming; over the whole 1.2 s request it would read 83.
+  const last = written.at(-1) as number
+  expect(last).toBeGreaterThan(140)
+  expect(last).toBeLessThan(190)
+})
+
 test('a token count the clock cannot explain is never shown, and the reply still streams', async ($, on) => {
   const chunks: TurnStepChunk[] = [
     { kind: 'text', index: 0, text: 'hello' },
+    { kind: 'text', index: 0, text: '' },
     { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 1e12 } },
   ]
   on('turn.step', async function* () {
     await wait(600)
-    for (const chunk of chunks) yield chunk
+    yield chunks[0]!
+    await wait(600)
+    for (const chunk of chunks.slice(1)) yield chunk
 
     return RESULT
   })
