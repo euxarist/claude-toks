@@ -23,6 +23,8 @@ const MAX_CHARS_PER_TOKEN = 6
 // A reply with at most half a character per output token had most of its tokens hidden, so the
 // whole request is its only clock; a reply above this streamed its tokens as characters.
 const HIDDEN_CHARS_PER_TOKEN = 0.5
+// The provider's generation timer ends slightly after the last streamed chunk.
+const TAIL_MS = 100
 // No model writes this fast. A figure above it comes from a bad token count or a broken clock.
 const MAX_RATE = 100_000
 
@@ -125,7 +127,7 @@ export const register: Register = on => {
           const tokens = chunk.usage?.output_tokens
           if (typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0 && elapsed >= SETTLE_MS) {
             const streamed = chars > tokens * HIDDEN_CHARS_PER_TOKEN && streamSpan >= SETTLE_MS
-            const span = streamed ? streamSpan : elapsed
+            const span = streamed ? streamSpan + TAIL_MS : elapsed
             const exact = shown((tokens * 1000) / span)
             // A count the clock cannot explain is not learned from either.
             if (exact !== null) {
@@ -141,7 +143,7 @@ export const register: Register = on => {
         } else if (streamSpan >= SETTLE_MS && now - shownAt >= REFRESH_MS) {
           shownAt = now
           // Hidden thinking streams no characters: keep the last real speed instead of showing 0.
-          const live = shown(((chars / charsPerToken) * 1000) / streamSpan)
+          const live = shown(((chars / charsPerToken) * 1000) / (streamSpan + TAIL_MS))
           if (live !== null) void update($, rate, () => live).catch(() => undefined)
         }
       } catch {
