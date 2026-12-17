@@ -161,3 +161,101 @@ test('a reply with hidden tokens does not skew the live estimate of the next one
     expect(speed).toBeLessThan(175)
   }
 })
+
+test('a token count the clock cannot explain is never shown, and the reply still streams', async ($, on) => {
+  const chunks: TurnStepChunk[] = [
+    { kind: 'text', index: 0, text: 'hello' },
+    { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 1e12 } },
+  ]
+  on('turn.step', async function* () {
+    await wait(600)
+    for (const chunk of chunks) yield chunk
+
+    return RESULT
+  })
+  const written: unknown[] = []
+  on('state.get', () => ({ value: { value: null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push(e.value)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  const seen: TurnStepChunk[] = []
+  for await (const chunk of $.turn.step(STEP)) seen.push(chunk)
+  await wait(20)
+
+  expect(seen).toEqual(chunks)
+  // Only the live estimate of the 5 characters (2 tok/s) was written: the absurd exact figure was not.
+  expect(written).toEqual([2])
+})
+
+test('a reply streams through when the state cannot be written', async ($, on) => {
+  on('turn.step', async function* () {
+    await wait(600)
+    for (const chunk of CHUNKS) yield chunk
+
+    return RESULT
+  })
+  on('state.get', () => {
+    throw new Error('state is down')
+  })
+  on('state.set', () => {
+    throw new Error('state is down')
+  })
+
+  const seen: TurnStepChunk[] = []
+  for await (const chunk of $.turn.step(STEP)) seen.push(chunk)
+  await wait(20)
+
+  expect(seen).toEqual(CHUNKS)
+})
+
+for (const bad of [Number.POSITIVE_INFINITY, Number.NaN, -5, 0, 1e9, '87', { speed: 87 }]) {
+  test(`the spinner line is left alone when the stored speed is ${String(bad)}`, async ($, on) => {
+    let suffix = ''
+    on('state.get', () => ({ value: { value: bad, version: 1 } }))
+    on('ui.render', ($, e) => {
+      if (e.component === 'Spinner') suffix = e.props.suffix
+      const { Text } = $.ui.resolve(e)
+
+      return <Text>engine</Text>
+    })
+
+    const ui = await $.ui.mount(SPINNER)
+    expect(suffix).toBe('…')
+    await ui.unmount()
+  })
+}
+
+test('a new turn clears the last turn\'s speed', async ($, on) => {
+  on('turn.start', () => ({ turnId: 't2' }))
+  const written: unknown[] = []
+  on('state.get', () => ({ value: { value: 87, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push(e.value)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  await $.turn.start({ text: 'hi', turnId: 't2' })
+  await wait(20)
+
+  expect(written).toEqual([null])
+})
+
+test('a subagent\'s turn leaves the speed alone', async ($, on) => {
+  on('turn.start', () => ({ turnId: 't3' }))
+  const written: unknown[] = []
+  on('state.get', () => ({ value: { value: 87, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push(e.value)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  await $.turn.start({ text: 'hi', turnId: 't3', agentId: 'a1' })
+  await wait(20)
+
+  expect(written).toEqual([])
+})

@@ -1,6 +1,6 @@
 {
   "name": "toks",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Shows the model's output speed in tokens per second on Claude Code's spinner line while a reply streams.",
   "author": { "name": "euxarist" },
   "license": "Unlicense",
