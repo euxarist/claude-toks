@@ -50,10 +50,12 @@ An update also needs a restart of open sessions to apply.
   (4 before the first one). A reply whose ratio falls outside 3 to 6 is not learned from: it had
   tokens that never streamed as characters. The live number is refreshed twice a second.
 - When a reply ends, the number becomes exact: the reported output tokens over the time the reply
-  streamed, from its first piece to the stop. The wait for the first token is not counted as
-  writing speed. A reply with at most half a character per output token had its tokens hidden
-  (thinking the API does not stream), or streamed for under half a second, so it is timed over
-  the whole request instead, the only span known to hold the time those tokens took.
+  streamed, from its first piece to the stop plus a 100 ms tail allowance to line up with the
+  provider's generation timer, which ends slightly after the last chunk. The wait for the first
+  token is not counted as writing speed. A reply with at most half a character per output token
+  had its tokens hidden (thinking the API does not stream), or streamed for under half a second,
+  so it is timed over the whole request instead, the only span known to hold the time those tokens
+  took.
 - The first half second of streaming shows no speed: the sample is too short.
 - Thinking that the API does not stream as text adds no characters, so the last known speed stays
   on the line until text arrives. A live estimate made without the hidden tokens' time is

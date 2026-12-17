@@ -159,8 +159,8 @@ test('a reply with hidden tokens does not skew the live estimate of the next one
   // The live estimate, then the exact figure: 100 tokens over the same 600 ms.
   expect(written.length).toBe(2)
   for (const speed of written) {
-    expect(speed).toBeGreaterThan(140)
-    expect(speed).toBeLessThan(175)
+    expect(speed).toBeGreaterThan(125)
+    expect(speed).toBeLessThan(155)
   }
 })
 
@@ -187,10 +187,10 @@ test('a reply that streams is timed from its first piece, not the wait before it
   }
   await wait(20)
 
-  // 200 tokens over 600 ms of streaming; over the whole 1.2 s request it would read 167.
+  // 200 tokens over 600 ms of streaming plus the 100 ms tail; the whole 1.2 s request would read 167.
   const last = written.at(-1) as number
-  expect(last).toBeGreaterThan(280)
-  expect(last).toBeLessThan(390)
+  expect(last).toBeGreaterThan(250)
+  expect(last).toBeLessThan(310)
 })
 
 test('a token count the clock cannot explain is never shown, and the reply still streams', async ($, on) => {
