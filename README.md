@@ -10,6 +10,12 @@ Sauteing… 87 tok/s (12s · ↓ 300 tokens)
 Claude Code draws the word, the timer and the token count itself. The mod adds the speed after the
 ellipsis and changes nothing else.
 
+When a turn ends, the line that closes it carries the turn's average:
+
+```
+✻ Sautéed at 87 tok/s for 16s · done 7:25 a.m.
+```
+
 ## Install
 
 At the prompt of a Claude Code terminal session:
@@ -54,6 +60,13 @@ An update also needs a restart of open sessions to apply.
 - Only the main conversation is measured. Subagent replies pass through untouched.
 - A new turn clears the number: the last turn's speed says nothing about the request the new one
   is waiting on.
+- A turn's average is all the output tokens of its requests over the time those requests took.
+  Time spent running tools between requests is left out, so the average is the model's speed, not
+  the turn's token count over the `16s` beside it. A turn with no measured request (an interrupt
+  before any reply ended, or a turn from before the mod loaded) keeps Claude Code's own line.
+- The closing line gives a mod only its word and the turn's length, so the average is written
+  into the word (`Sautéed at 87 tok/s`) and each line finds its turn by that length. The last 500
+  turns are remembered.
 
 ## What it cannot break
 

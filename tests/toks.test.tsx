@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 import type { TurnStepChunk, TurnStepResult } from 'claude-code'
 
 const STEP = { turnId: 't1', index: 0, model: 'test', messageCount: 1 } as const
@@ -258,4 +259,104 @@ test('a subagent\'s turn leaves the speed alone', async ($, on) => {
   await wait(20)
 
   expect(written).toEqual([])
+})
+
+const CLOSING = {
+  plugin: 'toks',
+  component: 'TurnDuration',
+  requestId: 'line',
+  surface: 'terminal',
+  props: { word: 'Sautéed', durationMs: 16_000 },
+} as const
+
+// Mounts a turn's closing line over a stored list of turns and answers the word it was drawn with.
+async function closingWord($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], stored: unknown): Promise<string> {
+  let word = ''
+  on('state.get', (_$, e) => ({ value: { value: e.key === 'turns' ? stored : null, version: 1 } }))
+  on('ui.render', ($, e) => {
+    if (e.component === 'TurnDuration') word = e.props.word
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+  const ui = await $.ui.mount(CLOSING)
+  await ui.unmount()
+
+  return word
+}
+
+test('a turn\'s closing line carries that turn\'s average speed', async ($, on) => {
+  const stored = [
+    { durationMs: 4_000, rate: 40 },
+    { durationMs: 16_000, rate: 87 },
+    { durationMs: 90_000, rate: 120 },
+  ]
+
+  expect(await closingWord($, on, stored)).toBe('Sautéed at 87 tok/s')
+})
+
+test('a closing line of a turn the mod did not measure is the engine\'s own', async ($, on) => {
+  expect(await closingWord($, on, [{ durationMs: 60_000, rate: 87 }])).toBe('Sautéed')
+})
+
+for (const bad of [null, 'turns', [{ durationMs: 16_000, rate: Number.NaN }], [{ durationMs: '16000', rate: 87 }], [null, 7]]) {
+  test(`a closing line is left alone when the stored turns are ${JSON.stringify(bad)}`, async ($, on) => {
+    expect(await closingWord($, on, bad)).toBe('Sautéed')
+  })
+}
+
+test('a finished turn stores its tokens over the time its requests took', async ($, on) => {
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: 'hello world' }))
+  on('turn.step', async function* () {
+    await wait(600)
+    yield CHUNKS[1]!
+    yield CHUNKS[3]!
+
+    return RESULT
+  })
+  const stored: unknown[] = []
+  on('state.get', (_$, e) => ({ value: { value: e.key === 'turns' ? [] : null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    if (e.key === 'turns') stored.push(e.value)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  // Two requests of 120 tokens and about 600 ms each; the wait between them is a tool's, not the model's.
+  for await (const _chunk of $.turn.step(STEP)) {
+    // drain
+  }
+  await wait(400)
+  for await (const _chunk of $.turn.step(STEP)) {
+    // drain
+  }
+  await $.turn.complete({ answer: 'hello world', durationMs: 5_000, isAborted: false, turnId: 't1', reason: 'answer' })
+  await wait(20)
+
+  expect(stored.length).toBe(1)
+  const [turn] = stored[0] as { durationMs: number; rate: number }[]
+  expect(turn!.durationMs).toBe(5_000)
+  // 240 tokens over about 1.2 s. Over the turn's 5 s wall clock it would read 48.
+  expect(turn!.rate).toBeGreaterThan(170)
+  expect(turn!.rate).toBeLessThan(205)
+})
+
+test('a subagent\'s turn stores no average', async ($, on) => {
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: '' }))
+  const stored: unknown[] = []
+  on('state.get', (_$, e) => ({ value: { value: e.key === 'turns' ? [] : null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    if (e.key === 'turns') stored.push(e.value)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  await $.turn.start({ text: 'hi', turnId: 't1', agentId: 'a1' })
+  await $.turn.complete({ answer: '', durationMs: 5_000, isAborted: false, turnId: 't1', agentId: 'a1', reason: 'answer' })
+  await wait(20)
+
+  expect(stored).toEqual([])
 })
