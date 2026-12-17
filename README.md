@@ -31,10 +31,14 @@ Claude Code runs on.
 
 - The API reports a reply's token count only when the reply ends. While it streams, the mod counts
   the characters received and divides by the characters per token of the last finished reply
-  (4 before the first one). The live number is refreshed twice a second.
-- When a reply ends, the number becomes exact: the reported output tokens over the time from the
-  reply's first piece to its last.
-- The first 0.3 seconds of a reply show no speed: the sample is too short.
+  (4 before the first one). A reply whose ratio falls outside 3 to 6 is not learned from: it had
+  tokens that never streamed as characters. The live number is refreshed twice a second.
+- When a reply ends, the number becomes exact: the reported output tokens over the whole request.
+- The clock starts when the request is sent, not at the first piece received. The token count
+  includes thinking and tool input that are generated without being streamed, so the whole
+  request is the only span known to hold all the time those tokens took. This makes the number a
+  cautious request rate that includes the wait for the first token, never an inflated one.
+- The first half second of a request shows no speed: the sample is too short.
 - Thinking that the API does not stream as text adds no characters, so the last known speed stays
   on the line until text arrives.
 - Only the main conversation is measured. Subagent replies pass through untouched.

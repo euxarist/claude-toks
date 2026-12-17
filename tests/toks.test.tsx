@@ -83,3 +83,81 @@ test('the spinner line carries the speed after its ellipsis', async ($, on) => {
   expect(suffix).toBe('… 87 tok/s')
   await ui.unmount()
 })
+
+// Waits in real time: the mod reads performance.now().
+async function wait(ms: number): Promise<void> {
+  const until = performance.now() + ms
+  while (performance.now() < until) await Promise.resolve()
+}
+
+test('the speed is the reply\'s tokens over the whole request, the wait for the first piece included', async ($, on) => {
+  // 120 tokens: silent for 600 ms (thinking the API does not stream), then 400 ms of text.
+  on('turn.step', async function* () {
+    await wait(600)
+    yield CHUNKS[1]!
+    await wait(400)
+    yield CHUNKS[3]!
+
+    return RESULT
+  })
+  const written: unknown[] = []
+  on('state.get', () => ({ value: { value: null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push(e.value)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  for await (const _chunk of $.turn.step(STEP)) {
+    // drain
+  }
+  await wait(20)
+
+  // 120 tokens over about 1 s. Over the 400 ms of visible text alone it would read 300.
+  const last = written.at(-1) as number
+  expect(last).toBeGreaterThan(100)
+  expect(last).toBeLessThan(125)
+})
+
+test('a reply with hidden tokens does not skew the live estimate of the next one', async ($, on) => {
+  const long = 'x'.repeat(400)
+  let step = 0
+  on('turn.step', async function* () {
+    step += 1
+    if (step === 1) {
+      // 300 characters but 600 tokens: most of the reply never streamed as text.
+      yield { kind: 'text', index: 0, text: 'x'.repeat(300) }
+      yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 600 } }
+
+      return RESULT
+    }
+    await wait(600)
+    // 400 characters 600 ms into the request: about 167 tok/s at 4 characters per token.
+    yield { kind: 'text', index: 0, text: long }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 100 } }
+
+    return RESULT
+  })
+  const written: number[] = []
+  on('state.get', () => ({ value: { value: null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push(e.value as number)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  for await (const _chunk of $.turn.step(STEP)) {
+    // drain
+  }
+  for await (const _chunk of $.turn.step(STEP)) {
+    // drain
+  }
+  await wait(20)
+
+  // The live estimate, then the exact figure: 100 tokens over the same 600 ms.
+  expect(written.length).toBe(2)
+  for (const speed of written) {
+    expect(speed).toBeGreaterThan(140)
+    expect(speed).toBeLessThan(175)
+  }
+})
