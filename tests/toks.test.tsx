@@ -360,3 +360,30 @@ test('a subagent\'s turn stores no average', async ($, on) => {
 
   expect(stored).toEqual([])
 })
+
+test('a closing line of a turn without an average does not borrow a neighbour\'s', async ($, on) => {
+  const stored = [
+    { durationMs: 16_900, rate: 87 },
+    { durationMs: 16_000, rate: null },
+  ]
+
+  expect(await closingWord($, on, stored)).toBe('Sautéed')
+})
+
+test('a turn with no measured request is stored without an average', async ($, on) => {
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: '' }))
+  const stored: unknown[] = []
+  on('state.get', (_$, e) => ({ value: { value: e.key === 'turns' ? [] : null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    if (e.key === 'turns') stored.push(e.value)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await $.turn.complete({ answer: '', durationMs: 5_000, isAborted: false, turnId: 't1', reason: 'answer' })
+  await wait(20)
+
+  expect(stored).toEqual([[{ durationMs: 5_000, rate: null }]])
+})
