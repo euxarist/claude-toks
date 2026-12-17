@@ -20,6 +20,9 @@ const SETTLE_MS = 500
 // never streamed as characters (hidden thinking), so its ratio says nothing about text.
 const MIN_CHARS_PER_TOKEN = 3
 const MAX_CHARS_PER_TOKEN = 6
+// A reply with at most half a character per output token had most of its tokens hidden, so the
+// whole request is its only clock; a reply above this streamed its tokens as characters.
+const HIDDEN_CHARS_PER_TOKEN = 0.5
 // No model writes this fast. A figure above it comes from a bad token count or a broken clock.
 const MAX_RATE = 100_000
 
@@ -90,11 +93,13 @@ export const register: Register = on => {
 
     let shownAt = 0
     let chars = 0
+    // When the first streamed piece arrived; 0 until one does.
+    let firstAt = 0
 
-    // The clock runs over the whole request, the wait for the first piece included. A reply's
-    // token count covers thinking and tool input the API generates without streaming them, so
-    // only the whole request is known to contain all the time those tokens took. Timing from the
-    // first piece divided them by a fraction of it and read far too fast.
+    // The clock runs from the first streamed piece to the end, so the wait for the first token
+    // does not count as generation time. A reply whose tokens mostly never streamed as
+    // characters (hidden thinking) has no clock for them but the whole request, so that is used
+    // instead; the wait for the first piece included.
     const requestAt = performance.now()
     const stream = next(e)
     for await (const chunk of stream) {
@@ -104,28 +109,39 @@ export const register: Register = on => {
         const now = performance.now()
         const elapsed = now - requestAt
 
-        if (chunk.kind === 'text' || chunk.kind === 'thinking') chars += size(chunk.text)
-        else if (chunk.kind === 'input') chars += size(chunk.json)
+        const added =
+          chunk.kind === 'text' || chunk.kind === 'thinking'
+            ? size(chunk.text)
+            : chunk.kind === 'input'
+              ? size(chunk.json)
+              : 0
+        if (added > 0) {
+          if (firstAt === 0) firstAt = now
+          chars += added
+        }
+        const streamSpan = firstAt > 0 ? now - firstAt : 0
 
         if (chunk.kind === 'stop') {
           const tokens = chunk.usage?.output_tokens
           if (typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0 && elapsed >= SETTLE_MS) {
-            const exact = shown((tokens * 1000) / elapsed)
+            const streamed = chars * HIDDEN_CHARS_PER_TOKEN > tokens && streamSpan >= SETTLE_MS
+            const span = streamed ? streamSpan : elapsed
+            const exact = shown((tokens * 1000) / span)
             // A count the clock cannot explain is not learned from either.
             if (exact !== null) {
               if (e.turnId === turnId) {
                 turnTokens += tokens
-                turnMs += elapsed
+                turnMs += span
               }
               const ratio = chars / tokens
               if (chars >= 200 && ratio >= MIN_CHARS_PER_TOKEN && ratio <= MAX_CHARS_PER_TOKEN) charsPerToken = ratio
               void update($, rate, () => exact).catch(() => undefined)
             }
           }
-        } else if (elapsed >= SETTLE_MS && now - shownAt >= REFRESH_MS) {
+        } else if (streamSpan >= SETTLE_MS && now - shownAt >= REFRESH_MS) {
           shownAt = now
           // Hidden thinking streams no characters: keep the last real speed instead of showing 0.
-          const live = shown(((chars / charsPerToken) * 1000) / elapsed)
+          const live = shown(((chars / charsPerToken) * 1000) / streamSpan)
           if (live !== null) void update($, rate, () => live).catch(() => undefined)
         }
       } catch {

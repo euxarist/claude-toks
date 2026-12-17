@@ -49,18 +49,19 @@ An update also needs a restart of open sessions to apply.
   the characters received and divides by the characters per token of the last finished reply
   (4 before the first one). A reply whose ratio falls outside 3 to 6 is not learned from: it had
   tokens that never streamed as characters. The live number is refreshed twice a second.
-- When a reply ends, the number becomes exact: the reported output tokens over the whole request.
-- The clock starts when the request is sent, not at the first piece received. The token count
-  includes thinking and tool input that are generated without being streamed, so the whole
-  request is the only span known to hold all the time those tokens took. This makes the number a
-  cautious request rate that includes the wait for the first token, never an inflated one.
-- The first half second of a request shows no speed: the sample is too short.
+- When a reply ends, the number becomes exact: the reported output tokens over the time the reply
+  streamed, from its first piece to the stop. The wait for the first token is not counted as
+  writing speed. A reply with at most half a character per output token had its tokens hidden
+  (thinking the API does not stream), or streamed for under half a second, so it is timed over
+  the whole request instead, the only span known to hold the time those tokens took.
+- The first half second of streaming shows no speed: the sample is too short.
 - Thinking that the API does not stream as text adds no characters, so the last known speed stays
-  on the line until text arrives.
+  on the line until text arrives. A live estimate made without the hidden tokens' time is
+  replaced by the whole-request figure when the reply ends.
 - Only the main conversation is measured. Subagent replies pass through untouched.
 - A new turn clears the number: the last turn's speed says nothing about the request the new one
   is waiting on.
-- A turn's average is all the output tokens of its requests over the time those requests took.
+- A turn's average is all the output tokens of its requests over the time those requests streamed.
   Time spent running tools between requests is left out, so the average is the model's speed, not
   the turn's token count over the `16s` beside it. A turn with no measured request (an interrupt
   before any reply ended, or a turn from before the mod loaded) keeps Claude Code's own line.
