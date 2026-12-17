@@ -37,7 +37,8 @@ function size(value: unknown): number {
   return typeof value === 'string' ? value.length : 0
 }
 
-// The average of the turn whose closing line shows this length, or null when none is close enough.
+// The average of the turn whose closing line shows this length, or null when none is close enough
+// or that turn has no average.
 function averageFor(list: unknown, durationMs: unknown): number | null {
   if (!Array.isArray(list) || typeof durationMs !== 'number' || !Number.isFinite(durationMs)) return null
   let best: number | null = null
@@ -49,7 +50,8 @@ function averageFor(list: unknown, durationMs: unknown): number | null {
     const { durationMs: length, rate: speed } = turn as { durationMs?: unknown; rate?: unknown }
     if (typeof length !== 'number') continue
     const gap = Math.abs(length - durationMs)
-    if (gap < bestGap && shown(speed) !== null) {
+    // The closest turn wins even when it has no average: its line must not borrow a neighbour's.
+    if (gap < bestGap) {
       best = shown(speed)
       bestGap = gap
     }
@@ -155,7 +157,8 @@ export const register: Register = on => {
       if (e.agentId === undefined && e.turnId === turnId && typeof e.durationMs === 'number') {
         const average = shown((turnTokens * 1000) / turnMs)
         const durationMs = e.durationMs
-        if (average !== null && Number.isFinite(durationMs)) {
+        // A turn without an average is stored too, so its closing line is matched to it and stays bare.
+        if (Number.isFinite(durationMs)) {
           void update($, turns, list => [...(Array.isArray(list) ? list : []).slice(1 - MAX_TURNS), { durationMs, rate: average }]).catch(
             () => undefined,
           )
