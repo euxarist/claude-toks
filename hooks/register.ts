@@ -124,7 +124,7 @@ export const register: Register = on => {
         if (chunk.kind === 'stop') {
           const tokens = chunk.usage?.output_tokens
           if (typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0 && elapsed >= SETTLE_MS) {
-            const streamed = chars * HIDDEN_CHARS_PER_TOKEN > tokens && streamSpan >= SETTLE_MS
+            const streamed = chars > tokens * HIDDEN_CHARS_PER_TOKEN && streamSpan >= SETTLE_MS
             const span = streamed ? streamSpan : elapsed
             const exact = shown((tokens * 1000) / span)
             // A count the clock cannot explain is not learned from either.

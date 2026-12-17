@@ -170,7 +170,7 @@ test('a reply that streams is timed from its first piece, not the wait before it
     yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
     await wait(600)
     yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
-    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 100 } }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 200 } }
 
     return RESULT
   })
@@ -187,10 +187,10 @@ test('a reply that streams is timed from its first piece, not the wait before it
   }
   await wait(20)
 
-  // 100 tokens over 600 ms of streaming; over the whole 1.2 s request it would read 83.
+  // 200 tokens over 600 ms of streaming; over the whole 1.2 s request it would read 167.
   const last = written.at(-1) as number
-  expect(last).toBeGreaterThan(140)
-  expect(last).toBeLessThan(190)
+  expect(last).toBeGreaterThan(280)
+  expect(last).toBeLessThan(390)
 })
 
 test('a token count the clock cannot explain is never shown, and the reply still streams', async ($, on) => {
