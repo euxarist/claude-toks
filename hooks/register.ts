@@ -20,9 +20,10 @@ const SETTLE_MS = 500
 // never streamed as characters (hidden thinking), so its ratio says nothing about text.
 const MIN_CHARS_PER_TOKEN = 3
 const MAX_CHARS_PER_TOKEN = 6
-// Tool input (JSON) runs denser than text: about 1.4 characters per token, never below 1. With the
-// text floor above, the characters seen bound how many tokens could have streamed; a reply with
-// more tokens than that had hidden ones (thinking), made in the silence before the first piece.
+// Tool input (JSON) runs denser than text: a tool call without thinking measured 1.4 characters per
+// token, so 1 leaves room below that. With the text floor above, the characters seen bound how many
+// tokens could have streamed; a reply with more tokens than that had hidden ones (thinking), made
+// in the silence before the first piece.
 const MIN_INPUT_CHARS_PER_TOKEN = 1
 // The provider's generation timer ends slightly after the last streamed chunk.
 const TAIL_MS = 100
