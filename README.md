@@ -10,6 +10,13 @@ Sauteing… 87 tok/s (12s · ↓ 300 tokens)
 Claude Code draws the word, the timer and the token count itself. The mod adds the speed after the
 ellipsis and changes nothing else.
 
+Each running subagent's row in the agent list under the prompt carries its own speed before what
+it is doing:
+
+```
+○ code-review  98 tok/s · Fetching the PR head      34s · ↓ 60.1k tokens
+```
+
 When a turn ends, the line that closes it carries the turn's average:
 
 ```
@@ -62,7 +69,9 @@ An update also needs a restart of open sessions to apply.
 - Thinking that the API does not stream as text adds no characters, so the last known speed stays
   on the line until text arrives. A live estimate made without the hidden tokens' time is
   replaced by the whole-request figure when the reply ends.
-- Only the main conversation is measured. Subagent replies pass through untouched.
+- Subagents are measured the same way, each on its own: their speed goes on their row, never on
+  the spinner line or into a turn's average, and each learns its own characters per token. A
+  subagent's speed is cleared when its turn starts and when it ends, and an idle one shows none.
 - A new turn clears the number: the last turn's speed says nothing about the request the new one
   is waiting on.
 - A turn's average is all the output tokens of its requests over the time those requests streamed.

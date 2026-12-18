@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
-import type { TurnStepChunk, TurnStepResult } from 'claude-code'
+import type { AgentInfo, TurnStepChunk, TurnStepResult } from 'claude-code'
 
 const STEP = { turnId: 't1', index: 0, model: 'test', messageCount: 1 } as const
 const USAGE = {
@@ -339,12 +339,12 @@ test('a new turn clears the last turn\'s speed', async ($, on) => {
   expect(written).toEqual([null])
 })
 
-test('a subagent\'s turn leaves the speed alone', async ($, on) => {
+test('a subagent\'s turn leaves the main speed alone and clears its own', async ($, on) => {
   on('turn.start', () => ({ turnId: 't3' }))
   const written: unknown[] = []
   on('state.get', () => ({ value: { value: 87, version: 1 } }))
   on('state.set', (_$, e) => {
-    written.push(e.value)
+    written.push([e.key, e.id, e.value])
 
     return { value: { isSet: true, version: 2 } }
   })
@@ -352,7 +352,7 @@ test('a subagent\'s turn leaves the speed alone', async ($, on) => {
   await $.turn.start({ text: 'hi', turnId: 't3', agentId: 'a1' })
   await wait(20)
 
-  expect(written).toEqual([])
+  expect(written).toEqual([['agents', 'a1', null]])
 })
 
 const CLOSING = {
@@ -481,3 +481,104 @@ test('a turn with no measured request is stored without an average', async ($, o
 
   expect(stored).toEqual([[{ durationMs: 5_000, rate: null }]])
 })
+
+test('a subagent\'s reply is measured into its own speed, not the main one', async ($, on) => {
+  on('turn.step', async function* () {
+    await wait(600)
+    yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
+    await wait(600)
+    yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 100 } }
+
+    return RESULT
+  })
+  const written: [unknown, unknown, unknown][] = []
+  on('state.get', () => ({ value: { value: null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push([e.key, e.id, e.value])
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  for await (const _chunk of $.turn.step({ ...STEP, agentId: 'a1' })) {
+    // drain
+  }
+  await wait(20)
+
+  expect(written.length).toBeGreaterThan(0)
+  for (const [key, id] of written) expect([key, id]).toEqual(['agents', 'a1'])
+  // 100 tokens over 600 ms of streaming plus the 100 ms tail.
+  const last = written.at(-1)![2] as number
+  expect(last).toBeGreaterThan(125)
+  expect(last).toBeLessThan(155)
+})
+
+test('a subagent\'s finished turn clears its speed', async ($, on) => {
+  on('turn.complete', () => ({ text: '' }))
+  const written: unknown[] = []
+  on('state.get', () => ({ value: { value: 87, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push([e.key, e.id, e.value])
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  await $.turn.complete({ answer: '', durationMs: 5_000, isAborted: false, turnId: 't1', agentId: 'a1', reason: 'answer' })
+  await wait(20)
+
+  expect(written).toEqual([['agents', 'a1', null]])
+})
+
+const AGENT: AgentInfo = {
+  id: 'a1',
+  description: 'review',
+  type: 'general-purpose',
+  status: 'running',
+  kind: 'local_agent',
+  taskStatus: 'running',
+  label: 'Fetching the PR head',
+  startTime: 0,
+  cwd: '.',
+  tokenCount: 0,
+  tokenSamples: [],
+  hasRow: true,
+}
+
+// Mounts an agent's row over a stored speed and answers the label it was drawn with.
+async function agentLabel(
+  $: Parameters<TestBody>[0],
+  on: Parameters<TestBody>[1],
+  stored: unknown,
+  status: 'running' | 'idle' = 'running',
+): Promise<string> {
+  let label = ''
+  on('state.get', (_$, e) => ({ value: { value: e.key === 'agents' && e.id === 'a1' ? stored : null, version: 1 } }))
+  on('ui.render', ($, e) => {
+    if (e.component === 'AgentRow') label = e.props.label
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+  const ui = await $.ui.mount({ plugin: 'toks', component: 'AgentRow', requestId: 'a1', surface: 'terminal', props: { ...AGENT, status, rowIds: ['a1'], isHidden: false } })
+  await ui.unmount()
+
+  return label
+}
+
+test('a running subagent\'s row carries its speed before what it is doing', async ($, on) => {
+  expect(await agentLabel($, on, 98)).toBe('98 tok/s · Fetching the PR head')
+})
+
+test('a subagent\'s row without a speed is the engine\'s own', async ($, on) => {
+  expect(await agentLabel($, on, null)).toBe('Fetching the PR head')
+})
+
+test('an idle subagent\'s row shows no speed', async ($, on) => {
+  expect(await agentLabel($, on, 98, 'idle')).toBe('Fetching the PR head')
+})
+
+for (const bad of [Number.NaN, -5, 1e9, '98']) {
+  test(`a subagent's row is left alone when its stored speed is ${String(bad)}`, async ($, on) => {
+    expect(await agentLabel($, on, bad)).toBe('Fetching the PR head')
+  })
+}

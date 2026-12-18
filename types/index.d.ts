@@ -6,6 +6,6 @@ export type ToksTurn = { durationMs: number; rate: number | null }
 
 declare module 'claude-code' {
   interface PluginState {
-    toks: { rate: ToksRate; turns: readonly ToksTurn[] }
+    toks: { rate: ToksRate; turns: readonly ToksTurn[]; agents: StateFamily<ToksRate> }
   }
 }
