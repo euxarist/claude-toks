@@ -52,10 +52,12 @@ An update also needs a restart of open sessions to apply.
 - When a reply ends, the number becomes exact: the reported output tokens over the time the reply
   streamed, from its first piece to the stop plus a 100 ms tail allowance to line up with the
   provider's generation timer, which ends slightly after the last chunk. The wait for the first
-  token is not counted as writing speed. A reply with at most half a character per output token
-  had its tokens hidden (thinking the API does not stream), or streamed for under half a second,
-  so it is timed over the whole request instead, the only span known to hold the time those tokens
-  took.
+  token is not counted as writing speed. That clock only holds tokens that streamed: thinking the
+  API does not stream is written in the silence before the first piece. So a reply is timed from
+  its first piece only when its characters can account for every token (text at 3 or more
+  characters per token, tool input at 1 or more), and when it streamed for at least half a second.
+  Any other reply is timed over the whole request, the only span known to hold the time its hidden
+  tokens took.
 - The first half second of streaming shows no speed: the sample is too short.
 - Thinking that the API does not stream as text adds no characters, so the last known speed stays
   on the line until text arrives. A live estimate made without the hidden tokens' time is

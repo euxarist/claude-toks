@@ -20,9 +20,10 @@ const SETTLE_MS = 500
 // never streamed as characters (hidden thinking), so its ratio says nothing about text.
 const MIN_CHARS_PER_TOKEN = 3
 const MAX_CHARS_PER_TOKEN = 6
-// A reply with at most half a character per output token had most of its tokens hidden, so the
-// whole request is its only clock; a reply above this streamed its tokens as characters.
-const HIDDEN_CHARS_PER_TOKEN = 0.5
+// Tool input (JSON) runs denser than text: about 1.4 characters per token, never below 1. With the
+// text floor above, the characters seen bound how many tokens could have streamed; a reply with
+// more tokens than that had hidden ones (thinking), made in the silence before the first piece.
+const MIN_INPUT_CHARS_PER_TOKEN = 1
 // The provider's generation timer ends slightly after the last streamed chunk.
 const TAIL_MS = 100
 // No model writes this fast. A figure above it comes from a bad token count or a broken clock.
@@ -95,6 +96,8 @@ export const register: Register = on => {
 
     let shownAt = 0
     let chars = 0
+    // The characters of tool input, counted again on their own: they bound more tokens than text.
+    let inputChars = 0
     // When the first streamed piece arrived; 0 until one does.
     let firstAt = 0
 
@@ -120,13 +123,17 @@ export const register: Register = on => {
         if (added > 0) {
           if (firstAt === 0) firstAt = now
           chars += added
+          if (chunk.kind === 'input') inputChars += added
         }
         const streamSpan = firstAt > 0 ? now - firstAt : 0
 
         if (chunk.kind === 'stop') {
           const tokens = chunk.usage?.output_tokens
           if (typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0 && elapsed >= SETTLE_MS) {
-            const streamed = chars > tokens * HIDDEN_CHARS_PER_TOKEN && streamSpan >= SETTLE_MS
+            // Hidden tokens were written before the first piece, outside the streaming clock, so only
+            // a reply whose characters can hold every token is timed from its first piece.
+            const streamable = (chars - inputChars) / MIN_CHARS_PER_TOKEN + inputChars / MIN_INPUT_CHARS_PER_TOKEN
+            const streamed = tokens <= streamable && streamSpan >= SETTLE_MS
             const span = streamed ? streamSpan + TAIL_MS : elapsed
             const exact = shown((tokens * 1000) / span)
             // A count the clock cannot explain is not learned from either.
