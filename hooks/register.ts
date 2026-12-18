@@ -1,4 +1,4 @@
-import { atom, read, update } from 'claude-code'
+import { atom, memberOf, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { ToksTurn } from '../types'
 
@@ -6,6 +6,8 @@ import type { ToksTurn } from '../types'
 const rate = atom({ plugin: 'toks', key: 'rate' } as const, null)
 // The average speed of each finished turn, newest last, for the line that closes it.
 const turns = atom({ plugin: 'toks', key: 'turns' } as const, [] as readonly ToksTurn[])
+// The speed of each subagent's reply, for its row in the agent list: one member per agent id.
+const agents = { plugin: 'toks', key: 'agents' } as const
 
 // How many finished turns are remembered.
 const MAX_TURNS = 500
@@ -70,7 +72,9 @@ function averageFor(list: unknown, durationMs: unknown): number | null {
 export const register: Register = on => {
   // The API reports a reply's token count only when it ends. While it streams the
   // count is estimated from the characters seen, at the ratio the last replies had.
-  let charsPerToken = 4
+  // Each loop learns its own ratio: a subagent's replies (mostly tool calls) say little about the
+  // main loop's. Keyed by agent id, '' for the main loop.
+  const charsPerToken = new Map<string, number>()
   // The turn now running on the main loop: the tokens of its finished requests and the time
   // those requests took. Tool runs between requests are not in the time.
   let turnId = ''
@@ -79,7 +83,9 @@ export const register: Register = on => {
 
   // The last turn's speed says nothing about the request a new turn is waiting on.
   on('turn.start', ($, e, next) => {
-    if (e.agentId === undefined) {
+    if (e.agentId !== undefined) {
+      void update($, memberOf(agents, { requestId: e.agentId }), () => null).catch(() => undefined)
+    } else {
       turnId = typeof e.turnId === 'string' ? e.turnId : ''
       turnTokens = 0
       turnMs = 0
@@ -89,11 +95,13 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // One model request of the main loop: every piece passes through unchanged.
+  // One model request of the main loop or a subagent's: every piece passes through unchanged.
   on('turn.step', async function* ($, e, next) {
-    if (e.agentId !== undefined) {
-      return yield* next(e)
-    }
+    const agentId = e.agentId
+    const loop = agentId ?? ''
+    // Where this loop's speed is shown: the spinner line, or the agent's row.
+    const write = (speed: number): Promise<unknown> =>
+      agentId === undefined ? update($, rate, () => speed) : update($, memberOf(agents, { requestId: agentId }), () => speed)
 
     let shownAt = 0
     let chars = 0
@@ -139,20 +147,20 @@ export const register: Register = on => {
             const exact = shown((tokens * 1000) / span)
             // A count the clock cannot explain is not learned from either.
             if (exact !== null) {
-              if (e.turnId === turnId) {
+              if (agentId === undefined && e.turnId === turnId) {
                 turnTokens += tokens
                 turnMs += span
               }
               const ratio = chars / tokens
-              if (chars >= 200 && ratio >= MIN_CHARS_PER_TOKEN && ratio <= MAX_CHARS_PER_TOKEN) charsPerToken = ratio
-              void update($, rate, () => exact).catch(() => undefined)
+              if (chars >= 200 && ratio >= MIN_CHARS_PER_TOKEN && ratio <= MAX_CHARS_PER_TOKEN) charsPerToken.set(loop, ratio)
+              void write(exact).catch(() => undefined)
             }
           }
         } else if (streamSpan >= SETTLE_MS && now - shownAt >= REFRESH_MS) {
           shownAt = now
           // Hidden thinking streams no characters: keep the last real speed instead of showing 0.
-          const live = shown(((chars / charsPerToken) * 1000) / (streamSpan + TAIL_MS))
-          if (live !== null) void update($, rate, () => live).catch(() => undefined)
+          const live = shown(((chars / (charsPerToken.get(loop) ?? 4)) * 1000) / (streamSpan + TAIL_MS))
+          if (live !== null) void write(live).catch(() => undefined)
         }
       } catch {
         // Skip this sample.
@@ -180,6 +188,11 @@ export const register: Register = on => {
   // A turn's average: all its output tokens over the time its requests took.
   on('turn.complete', ($, e, next) => {
     try {
+      // A subagent that ended its turn is writing nothing: its row goes back to the engine's own.
+      if (e.agentId !== undefined) {
+        charsPerToken.delete(e.agentId)
+        void update($, memberOf(agents, { requestId: e.agentId }), () => null).catch(() => undefined)
+      }
       if (e.agentId === undefined && e.turnId === turnId && typeof e.durationMs === 'number') {
         const average = shown((turnTokens * 1000) / turnMs)
         const durationMs = e.durationMs
@@ -209,5 +222,18 @@ export const register: Register = on => {
     if (speed === null || typeof e.props.word !== 'string') return next(e)
 
     return next({ ...e, props: { ...e.props, word: `${e.props.word} at ${speed} tok/s` } })
+  })
+
+  // `98 tok/s · Fetching the PR head`: a running subagent's speed before what it is doing.
+  on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
+    let speed: number | null = null
+    try {
+      if (e.props.status === 'running') speed = shown(await read($, memberOf(agents, e)))
+    } catch {
+      // The row is the engine's own when the state cannot be read.
+    }
+    if (speed === null || typeof e.props.label !== 'string') return next(e)
+
+    return next({ ...e, props: { ...e.props, label: `${speed} tok/s · ${e.props.label}` } })
   })
 }

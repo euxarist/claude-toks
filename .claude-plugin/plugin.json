@@ -1,7 +1,7 @@
 {
   "name": "toks",
-  "version": "0.2.3",
-  "description": "Shows the model's output speed in tokens per second on Claude Code's spinner line while a reply streams, and each turn's average on the line that closes it.",
+  "version": "0.3.0",
+  "description": "Shows the model's output speed in tokens per second on Claude Code's spinner line while a reply streams, each running subagent's on its row in the agent list, and each turn's average on the line that closes it.",
   "author": { "name": "euxarist" },
   "license": "Unlicense",
   "types": "./types/index.d.ts"
