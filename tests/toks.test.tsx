@@ -170,7 +170,68 @@ test('a reply that streams is timed from its first piece, not the wait before it
     yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
     await wait(600)
     yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
-    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 200 } }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 100 } }
+
+    return RESULT
+  })
+  const written: number[] = []
+  on('state.get', () => ({ value: { value: null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push(e.value as number)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  for await (const _chunk of $.turn.step(STEP)) {
+    // drain
+  }
+  await wait(20)
+
+  // 100 tokens over 600 ms of streaming plus the 100 ms tail; the whole 1.2 s request would read 83.
+  const last = written.at(-1) as number
+  expect(last).toBeGreaterThan(125)
+  expect(last).toBeLessThan(155)
+})
+
+test('a reply with more tokens than its text can hold is timed over the whole request', async ($, on) => {
+  // 300 tokens, but 400 characters of text hold at most about 133: the rest was thinking the API
+  // did not stream, written in the 600 ms before the first piece.
+  on('turn.step', async function* () {
+    await wait(600)
+    yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
+    await wait(600)
+    yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 300 } }
+
+    return RESULT
+  })
+  const written: number[] = []
+  on('state.get', () => ({ value: { value: null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push(e.value as number)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  for await (const _chunk of $.turn.step(STEP)) {
+    // drain
+  }
+  await wait(20)
+
+  // 300 tokens over the whole 1.2 s request. Over the 600 ms of text plus the tail it would read 429.
+  const last = written.at(-1) as number
+  expect(last).toBeGreaterThan(230)
+  expect(last).toBeLessThan(260)
+})
+
+test('a tool call streams denser than text and is still timed from its first piece', async ($, on) => {
+  // 200 tokens of tool input in 280 characters: 1.4 characters per token, all of it streamed.
+  on('turn.step', async function* () {
+    await wait(600)
+    yield { kind: 'input', index: 0, json: 'x'.repeat(140) }
+    await wait(600)
+    yield { kind: 'input', index: 0, json: 'x'.repeat(140) }
+    yield { kind: 'stop', stopReason: 'tool_use', usage: { ...USAGE, output_tokens: 200 } }
 
     return RESULT
   })
