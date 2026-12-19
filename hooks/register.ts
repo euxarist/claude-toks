@@ -228,7 +228,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
     let speed: number | null = null
     try {
-      if (e.props.status === 'running') speed = shown(await read($, memberOf(agents, e)))
+      if (e.props.status === 'running') speed = shown(await read($, memberOf(agents, { requestId: e.props.id })))
     } catch {
       // The row is the engine's own when the state cannot be read.
     }

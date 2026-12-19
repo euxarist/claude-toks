@@ -559,7 +559,8 @@ async function agentLabel(
 
     return <Text>engine</Text>
   })
-  const ui = await $.ui.mount({ plugin: 'toks', component: 'AgentRow', requestId: 'a1', surface: 'terminal', props: { ...AGENT, status, rowIds: ['a1'], isHidden: false } })
+  // The drawing's id is not the agent's: the speed is stored under the agent's id.
+  const ui = await $.ui.mount({ plugin: 'toks', component: 'AgentRow', requestId: 'row-7', surface: 'terminal', props: { ...AGENT, status, rowIds: ['a1'], isHidden: false } })
   await ui.unmount()
 
   return label
