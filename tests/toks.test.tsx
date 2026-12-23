@@ -18,6 +18,10 @@ const CHUNKS: TurnStepChunk[] = [
   { kind: 'stop', stopReason: 'end_turn', usage: USAGE },
 ]
 
+// Stands for the engine's markers that open a reply, before any hidden thinking: a test cannot
+// yield an `engine` chunk of its own, and the mod starts its clock at the first chunk of any kind.
+const START: TurnStepChunk = { kind: 'thinking', index: 0, text: '' }
+
 const SPINNER = {
   plugin: 'toks',
   component: 'Spinner',
@@ -91,9 +95,10 @@ async function wait(ms: number): Promise<void> {
   while (performance.now() < until) await Promise.resolve()
 }
 
-test('a reply with hidden tokens is timed over the whole request, the wait for the first piece included', async ($, on) => {
+test('a reply with hidden thinking is timed from its start, the silence before the first piece included', async ($, on) => {
   // 120 tokens: silent for 600 ms (thinking the API does not stream), then 400 ms of text.
   on('turn.step', async function* () {
+    yield START
     await wait(600)
     yield CHUNKS[1]!
     await wait(400)
@@ -164,9 +169,10 @@ test('a reply with hidden tokens does not skew the live estimate of the next one
   }
 })
 
-test('a reply that streams is timed from its first piece, not the wait before it', async ($, on) => {
+test('the wait for the reply to start is not timed', async ($, on) => {
   on('turn.step', async function* () {
     await wait(600)
+    yield START
     yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
     await wait(600)
     yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
@@ -193,44 +199,17 @@ test('a reply that streams is timed from its first piece, not the wait before it
   expect(last).toBeLessThan(155)
 })
 
-test('a reply with more tokens than its text can hold is timed over the whole request', async ($, on) => {
-  // 300 tokens, but 400 characters of text hold at most about 133: the rest was thinking the API
-  // did not stream, written in the 600 ms before the first piece.
+test('hidden thinking before a tool call is timed even when the tool input could hold every token', async ($, on) => {
+  // 200 tokens: 600 ms of thinking the API does not stream, then 600 ms of tool input. The 280
+  // characters of input could hold all 200 tokens, so the characters do not give the thinking away.
   on('turn.step', async function* () {
+    await wait(300)
+    yield START
     await wait(600)
-    yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
+    yield { kind: 'tool', index: 1, id: 'c1', name: 'Bash' }
+    yield { kind: 'input', index: 1, json: 'x'.repeat(140) }
     await wait(600)
-    yield { kind: 'text', index: 0, text: 'x'.repeat(200) }
-    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 300 } }
-
-    return RESULT
-  })
-  const written: number[] = []
-  on('state.get', () => ({ value: { value: null, version: 1 } }))
-  on('state.set', (_$, e) => {
-    written.push(e.value as number)
-
-    return { value: { isSet: true, version: 2 } }
-  })
-
-  for await (const _chunk of $.turn.step(STEP)) {
-    // drain
-  }
-  await wait(20)
-
-  // 300 tokens over the whole 1.2 s request. Over the 600 ms of text plus the tail it would read 429.
-  const last = written.at(-1) as number
-  expect(last).toBeGreaterThan(230)
-  expect(last).toBeLessThan(260)
-})
-
-test('a tool call streams denser than text and is still timed from its first piece', async ($, on) => {
-  // 200 tokens of tool input in 280 characters: 1.4 characters per token, all of it streamed.
-  on('turn.step', async function* () {
-    await wait(600)
-    yield { kind: 'input', index: 0, json: 'x'.repeat(140) }
-    await wait(600)
-    yield { kind: 'input', index: 0, json: 'x'.repeat(140) }
+    yield { kind: 'input', index: 1, json: 'x'.repeat(140) }
     yield { kind: 'stop', stopReason: 'tool_use', usage: { ...USAGE, output_tokens: 200 } }
 
     return RESULT
@@ -248,10 +227,38 @@ test('a tool call streams denser than text and is still timed from its first pie
   }
   await wait(20)
 
-  // 200 tokens over 600 ms of streaming plus the 100 ms tail; the whole 1.2 s request would read 167.
+  // 200 tokens over 1.2 s plus the 100 ms tail. Over the tool input alone it would read 286.
   const last = written.at(-1) as number
-  expect(last).toBeGreaterThan(250)
-  expect(last).toBeLessThan(310)
+  expect(last).toBeGreaterThan(140)
+  expect(last).toBeLessThan(160)
+})
+
+test('a reply that arrives all at once is timed over the whole request', async ($, on) => {
+  on('turn.step', async function* () {
+    await wait(1000)
+    yield START
+    yield { kind: 'text', index: 0, text: 'x'.repeat(400) }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: { ...USAGE, output_tokens: 100 } }
+
+    return RESULT
+  })
+  const written: number[] = []
+  on('state.get', () => ({ value: { value: null, version: 1 } }))
+  on('state.set', (_$, e) => {
+    written.push(e.value as number)
+
+    return { value: { isSet: true, version: 2 } }
+  })
+
+  for await (const _chunk of $.turn.step(STEP)) {
+    // drain
+  }
+  await wait(20)
+
+  // 100 tokens over the 1 s request. Over the instant it took to arrive it would read about 1000.
+  const last = written.at(-1) as number
+  expect(last).toBeGreaterThan(85)
+  expect(last).toBeLessThan(105)
 })
 
 test('a token count the clock cannot explain is never shown, and the reply still streams', async ($, on) => {

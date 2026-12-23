@@ -56,25 +56,23 @@ An update also needs a restart of open sessions to apply.
   the characters received and divides by the characters per token of the last finished reply
   (4 before the first one). A reply whose ratio falls outside 3 to 6 is not learned from: it had
   tokens that never streamed as characters. The live number is refreshed twice a second.
-- When a reply ends, the number becomes exact: the reported output tokens over the time the reply
-  streamed, from its first piece to the stop plus a 100 ms tail allowance to line up with the
-  provider's generation timer, which ends slightly after the last chunk. The wait for the first
-  token is not counted as writing speed. That clock only holds tokens that streamed: thinking the
-  API does not stream is written in the silence before the first piece. So a reply is timed from
-  its first piece only when its characters can account for every token (text at 3 or more
-  characters per token, tool input at 1 or more), and when it streamed for at least half a second.
-  Any other reply is timed over the whole request, the only span known to hold the time its hidden
-  tokens took.
+- When a reply ends, the number becomes exact: the reported output tokens over the time the model
+  spent writing them, plus a 100 ms tail allowance to line up with the provider's generation
+  timer, which ends slightly after the last chunk. The clock starts at the first thing the stream
+  sends, the marker that opens the reply. That marker comes before any thinking the API does not
+  stream, so hidden thinking is timed along with the tokens it produced, and the wait for the
+  reply to start is not counted. A reply that arrives in under half a second from its marker is
+  timed over the whole request instead.
 - The first half second of streaming shows no speed: the sample is too short.
 - Thinking that the API does not stream as text adds no characters, so the last known speed stays
   on the line until text arrives. A live estimate made without the hidden tokens' time is
-  replaced by the whole-request figure when the reply ends.
+  replaced by the exact figure when the reply ends.
 - Subagents are measured the same way, each on its own: their speed goes on their row, never on
   the spinner line or into a turn's average, and each learns its own characters per token. A
   subagent's speed is cleared when its turn starts and when it ends, and an idle one shows none.
 - A new turn clears the number: the last turn's speed says nothing about the request the new one
   is waiting on.
-- A turn's average is all the output tokens of its requests over the time those requests streamed.
+- A turn's average is all the output tokens of its requests over the time the model spent writing them.
   Time spent running tools between requests is left out, so the average is the model's speed, not
   the turn's token count over the `16s` beside it. A turn with no measured request (an interrupt
   before any reply ended, or a turn from before the mod loaded) keeps Claude Code's own line.
